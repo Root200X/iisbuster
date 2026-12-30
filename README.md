@@ -88,6 +88,10 @@ sh build.sh                 # result in dist; Linux needs: apt install libssl-de
 cargo test
 ```
 
+## Licence
+
+Copyright 2026 ROOT200X. Apache License 2.0, see `LICENSE`.
+
 The general name lists come from Shortscan by Bitquark (MIT licence), see `words/THIRD-PARTY.txt`.
 
 Crafted by ROOT200X

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Finds IIS short file names and works out the full names. Crafted by ROOT200X"
 authors = ["ROOT200X"]
+license = "Apache-2.0"
 publish = false
 
 [dependencies]

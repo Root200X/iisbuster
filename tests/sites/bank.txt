@@ -1,0 +1,7 @@
+internetbanking/
+loanapplication/
+transfers_v2/
+branchlocator.aspx
+currencyconverter.aspx
+monthlystatement.xlsx
+default.htm

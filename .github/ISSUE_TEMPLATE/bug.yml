@@ -1,0 +1,30 @@
+name: Something does not work
+description: A wrong result, a crash or a server the tool does not understand
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not post real targets.** Remove host names, folder names of clients, cookies and passwords first.
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      placeholder: iisbuster 0.2.0, Windows 11
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: command
+    attributes:
+      label: The command, with the address replaced by https://target/
+      render: shell
+  - type: textarea
+    id: log
+    attributes:
+      label: A few lines of requests.jsonl, with the names changed
+      description: The status codes for an existing and a made-up name help the most.
+      render: json

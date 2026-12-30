@@ -35,22 +35,24 @@ pub fn short_form(long: &str) -> ShortForm {
     };
     let (b, changed_b) = clean(base);
     let (e, changed_e) = clean(ext);
-    let has_tilde = changed_b
-        || changed_e
-        || trimmed.len() != long.len()
-        || b.chars().count() > 8
-        || e.chars().count() > 3;
+    let has_tilde = changed_b || changed_e || trimmed.len() != long.len() || b.chars().count() > 8 || e.chars().count() > 3;
     ShortForm { base: b, ext: e.chars().take(3).collect(), has_tilde }
 }
 
 /// The 4 hex digits Windows uses once four similar names exist.
 /// It depends on upper and lower case.
 pub fn checksum(long: &str) -> String {
-    let mut c: u16 = 0;
-    for u in long.encode_utf16() {
-        c = c.wrapping_mul(0x25).wrapping_add(u);
-    }
-    let t = (c as i32).wrapping_mul(314_159_269).unsigned_abs() as u64;
+    digits(roll(0, long))
+}
+
+/// Goes on with a checksum: `roll(roll(0, "ab"), "cd")` is `roll(0, "abcd")`.
+pub fn roll(state: u16, text: &str) -> u16 {
+    text.encode_utf16().fold(state, |c, u| c.wrapping_mul(0x25).wrapping_add(u))
+}
+
+/// The 4 visible digits for the state after the last letter.
+pub fn digits(state: u16) -> String {
+    let t = (state as i32).wrapping_mul(314_159_269).unsigned_abs() as u64;
     let t = t - ((t * 1_152_921_497) >> 60) * 1_000_000_007;
     let c = t as u16;
     let c = (c & 0xf000) >> 12 | (c & 0x0f00) >> 4 | (c & 0x00f0) << 4 | (c & 0x000f) << 12;

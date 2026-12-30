@@ -1,0 +1,7 @@
+downloadcenter/
+CustomerUploads/
+licensekeys_backup/
+ticketsystem.aspx
+releasenotes.html
+webhookhandler.ashx
+default.htm

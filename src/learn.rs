@@ -1,5 +1,5 @@
 //! Collects words from the site's pages, from names already found and from files the user gives.
-use crate::http::{Client, Stop};
+use crate::http::{Ask, Client, Stop};
 use regex::Regex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -7,9 +7,9 @@ use std::path::Path;
 
 const MAX_FILE: u64 = 20 * 1024 * 1024;
 const KNOWN_ENDINGS: &[&str] = &[
-    "aspx", "asp", "asmx", "ashx", "ascx", "asax", "svc", "config", "zip", "rar", "7z", "bak", "old", "txt", "log", "xml", "json",
-    "html", "htm", "js", "css", "csv", "xls", "xlsx", "doc", "docx", "pdf", "sql", "mdb", "dll", "pdb", "cs", "vb", "master", "rdl",
-    "rpt", "rem", "soap", "csproj", "vbproj", "sln", "resx", "cer", "pfx", "exe", "msi", "ini", "php", "cshtml",
+    "aspx", "asp", "asmx", "ashx", "ascx", "asax", "svc", "config", "zip", "rar", "7z", "bak", "old", "txt", "log", "xml", "json", "html",
+    "htm", "js", "css", "csv", "xls", "xlsx", "doc", "docx", "pdf", "sql", "mdb", "dll", "pdb", "cs", "vb", "master", "rdl", "rpt", "rem",
+    "soap", "csproj", "vbproj", "sln", "resx", "cer", "pfx", "exe", "msi", "ini", "php", "cshtml",
 ];
 
 #[derive(Debug, Clone)]
@@ -24,6 +24,8 @@ pub struct Word {
 
 pub struct Words {
     list: Vec<Word>,
+    /// Folder and name of pages that were opened, so they certainly exist.
+    pub real: Vec<(String, String)>,
     index: HashMap<String, usize>,
     token: Regex,
     secrets: Vec<Regex>,
@@ -32,26 +34,34 @@ pub struct Words {
 }
 
 impl Default for Words {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Words {
     pub fn new() -> Words {
         let r = |s: &str| Regex::new(s).expect("fixed pattern");
         Words {
-            list: vec![], index: HashMap::new(),
+            list: vec![],
+            real: vec![],
+            index: HashMap::new(),
             token: r(r"[A-Za-z0-9_][A-Za-z0-9_\-]*(?:\.[A-Za-z0-9_\-]+)*"),
             // Values that look like passwords or keys must never be sent to the server as a guess.
             secrets: vec![
                 r(r#"(?i)(?:key|name)\s*=\s*"[^"]*(?:pass|pwd|secret|token|key|user)[^"]*"\s+(?:value|connectionString)\s*=\s*"[^"]*""#),
-                r(r#"(?i)[\w\-]*(?:password|passwd|passphrase|pwd|secret|token|api_?key|accountkey|validationkey|decryptionkey|accesskey|user\s?id|uid|username)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|[^\s;,"'<>&]+)"#),
+                r(
+                    r#"(?i)[\w\-]*(?:password|passwd|passphrase|pwd|secret|token|api_?key|accountkey|validationkey|decryptionkey|accesskey|user\s?id|uid|username)["']?\s*[=:]\s*(?:"[^"]*"|'[^']*'|[^\s;,"'<>&]+)"#,
+                ),
             ],
             camel: r(r"[A-Z]+[a-z]*|[a-z]+|[0-9]+"),
             link: r(r#"(?i)(?:href|src|action)\s*=\s*["']([^"'#?]+)"#),
         }
     }
 
-    pub fn all(&self) -> &[Word] { &self.list }
+    pub fn all(&self) -> &[Word] {
+        &self.list
+    }
 
     pub fn add(&mut self, text: &str, from: &str) {
         self.put(text, from, false);
@@ -150,7 +160,7 @@ impl Words {
     }
 
     /// Reads the start page and up to `max` pages, scripts and styles below the same folder.
-    pub fn pages(&mut self, http: &mut Client, folder: &str, max: usize) -> Result<usize, Stop> {
+    pub fn pages(&mut self, http: &Client, folder: &str, max: usize) -> Result<usize, Stop> {
         let mut todo = VecDeque::from([folder.to_string()]);
         let mut seen: HashSet<String> = todo.iter().cloned().collect();
         let mut read = 0;
@@ -158,11 +168,14 @@ impl Words {
             if read >= max {
                 break;
             }
-            let a = http.get_any("GET", &p, "", "learn words from a page", false)?;
+            let a = http.get_any(&Ask { method: "GET", path: p.clone(), vary: "", why: "learn words from a page", replay: false })?;
             if crate::http::is_down(a.status) {
                 return Err(Stop::Down(a.status));
             }
             read += 1;
+            if let (200, Some((f, n))) = (a.status, p.rsplit_once('/').filter(|(_, n)| !n.is_empty())) {
+                self.real.push((format!("{f}/"), n.to_string()));
+            }
             let mut targets = vec![a.location.split(['?', '#']).next().unwrap_or("").to_string()];
             let text = String::from_utf8_lossy(&a.body).into_owned();
             // A 404 page only tells about the server, not about this site.
@@ -203,7 +216,9 @@ fn resolve(origin: &str, page: &str, link: &str) -> Option<String> {
     for s in path.split('/').skip(1) {
         match s {
             "." => {}
-            ".." => { parts.pop(); }
+            ".." => {
+                parts.pop();
+            }
             s => parts.push(s),
         }
     }
@@ -231,7 +246,11 @@ fn readable(data: &[u8]) -> String {
     };
     let mut run = String::new();
     for &b in data {
-        if ok(b) { run.push(b as char) } else { keep(&mut run) }
+        if ok(b) {
+            run.push(b as char)
+        } else {
+            keep(&mut run)
+        }
     }
     keep(&mut run);
     let mut i = 0;
@@ -251,7 +270,9 @@ fn readable(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn has(w: &Words, s: &str) -> bool { w.all().iter().any(|x| x.text.eq_ignore_ascii_case(s)) }
+    fn has(w: &Words, s: &str) -> bool {
+        w.all().iter().any(|x| x.text.eq_ignore_ascii_case(s))
+    }
 
     #[test]
     fn learns_names_parts_and_places() {

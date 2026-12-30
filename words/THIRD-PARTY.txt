@@ -1,3 +1,5 @@
+english.txt comes from SCOWL (http://wordlist.aspell.net). Its copyright notes are in SCOWL-COPYRIGHT.txt.
+
 common.txt, joins_pages.txt and joins_folders.txt were made from the word list of Shortscan
 (https://github.com/bitquark/shortscan), which also contains lists from the RAFT project.
 

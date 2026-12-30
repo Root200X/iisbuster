@@ -6,6 +6,7 @@ pub mod enumerate;
 pub mod guess;
 pub mod http;
 pub mod learn;
+pub mod model;
 pub mod oracle;
 pub mod report;
 pub mod scan;

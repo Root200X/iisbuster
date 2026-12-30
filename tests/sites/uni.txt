@@ -1,0 +1,7 @@
+StudentPortal/
+librarycatalogue/
+ExamPapers2024/
+courseregistration.aspx
+timetableviewer.aspx
+scholarship-form.pdf
+default.htm

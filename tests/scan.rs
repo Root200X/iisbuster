@@ -1,120 +1,16 @@
 //! Runs whole scans against a small fake IIS on this computer.
+mod fake_iis;
+use fake_iis::{serve, Leak, Site};
 use iisbuster::guess::Lists;
 use iisbuster::http::{Client, Options};
 use iisbuster::scan::{self, Outcome, Screen, Settings};
-use iisbuster::shortname::{checksum, short_form};
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-
-#[derive(Clone, Default)]
-struct Site {
-    /// Paths; folders end with `/`.
-    entries: Vec<&'static str>,
-    down: Vec<&'static str>,
-    /// Requests after which everything answers 503.
-    die_after: Option<usize>,
-    /// Names containing this word get 403, existing or not.
-    filter: Option<&'static str>,
-    /// Every normal request is sent to a login page.
-    login_wall: bool,
-    not_vulnerable: bool,
-    leak: Leak,
-}
-
-/// How the server gives short names away.
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Leak { #[default] Options, GetStatus, GetText }
-
-/// Short names of all entries in a folder, in the order Windows would give them.
-fn listing(site: &Site, folder: &str) -> Vec<(String, String, bool)> {
-    let mut out: Vec<(String, String, bool)> = vec![];
-    for e in &site.entries {
-        let is_dir = e.ends_with('/');
-        let p = e.trim_end_matches('/');
-        let Some(i) = p.rfind('/') else { continue };
-        if !p[..=i].eq_ignore_ascii_case(folder) { continue }
-        let long = &p[i + 1..];
-        let f = short_form(long);
-        let dot = if f.ext.is_empty() { String::new() } else { format!(".{}", f.ext) };
-        let base: String = f.base.chars().take(6).collect();
-        let short = if !f.has_tilde { long.to_uppercase() } else {
-            (1..=4).map(|n| format!("{base}~{n}{dot}")).find(|s| !out.iter().any(|o| &o.1 == s))
-                .unwrap_or_else(|| format!("{}{}~1{dot}", &base[..2], checksum(long)))
-        };
-        out.push((long.to_string(), short, is_dir));
-    }
-    out
-}
-
-/// `?` matches one character or nothing at the end, `.` before `*` may match the end (as in Windows).
-fn matches(p: &[u8], n: &[u8]) -> bool {
-    match (p.first(), n.first()) {
-        (None, None) => true,
-        (Some(b'*'), _) => matches(&p[1..], n) || (!n.is_empty() && matches(p, &n[1..])),
-        (Some(b'?'), Some(b'.')) | (Some(b'?'), None) => matches(&p[1..], n),
-        (Some(b'?'), Some(_)) => matches(&p[1..], &n[1..]),
-        (Some(b'.'), None) if p.get(1) == Some(&b'*') => matches(&p[1..], n),
-        (Some(a), Some(b)) if a == b => matches(&p[1..], &n[1..]),
-        _ => false,
-    }
-}
-
-fn answer(site: &Site, method: &str, raw: &str) -> (u16, String) {
-    let hidden = (400, String::new());
-    let path = raw.replace("%3F", "?").replace("%20", " ");
-    if path.contains('~') && !site.not_vulnerable {
-        let (folder, rest) = path.split_at(path[..path.find('~').unwrap()].rfind('/').unwrap() + 1);
-        let (pattern, tail) = rest.split_once('/').unwrap_or((rest, ""));
-        let hit = listing(site, folder).iter().any(|(_, s, _)| matches(pattern.to_uppercase().as_bytes(), s.as_bytes()));
-        return match site.leak {
-            Leak::Options if method == "OPTIONS" && tail == "a.aspx" => (if hit { 404 } else { 200 }, String::new()),
-            Leak::GetStatus if method == "GET" && tail == ".aspx" => (if hit { 404 } else { 400 }, String::new()),
-            Leak::GetText if method == "GET" && tail == ".aspx" => (404, if hit { "text:File or directory not found." } else { "text:Bad Request, error 57." }.into()),
-            _ => hidden,
-        };
-    }
-    if site.login_wall { return (302, "/login".into()) }
-    if site.down.iter().any(|d| path.trim_end_matches('/').eq_ignore_ascii_case(d)) { return (503, String::new()) }
-    if site.filter.is_some_and(|f| path.contains(f)) { return (403, String::new()) }
-    if site.entries.iter().any(|e| e.eq_ignore_ascii_case(&path)) { return (if path.ends_with('/') { 403 } else { 200 }, String::new()) }
-    if site.entries.iter().any(|e| e.eq_ignore_ascii_case(&format!("{path}/"))) { return (301, format!("{path}/")) }
-    (404, String::new())
-}
-
-type Log = Arc<Mutex<Vec<(String, String)>>>;
-
-fn serve(site: Site) -> (String, Log) {
-    let l = TcpListener::bind("127.0.0.1:0").unwrap();
-    let origin = format!("http://{}", l.local_addr().unwrap());
-    let log: Log = Arc::default();
-    let shared = log.clone();
-    std::thread::spawn(move || for s in l.incoming() {
-        let Ok(mut s) = s else { continue };
-        let (site, log) = (site.clone(), shared.clone());
-        std::thread::spawn(move || {
-            let mut r = BufReader::new(s.try_clone().unwrap());
-            loop {
-                let mut line = String::new();
-                if r.read_line(&mut line).unwrap_or(0) == 0 { return }
-                loop { let mut h = String::new(); if r.read_line(&mut h).unwrap_or(0) <= 2 { break } }
-                let mut w = line.split(' ');
-                let (m, p) = (w.next().unwrap().to_string(), w.next().unwrap().to_string());
-                let n = { let mut g = log.lock().unwrap(); g.push((m.clone(), p.clone())); g.len() };
-                let (code, loc) = if site.die_after.is_some_and(|d| n > d) { (503, String::new()) } else { answer(&site, &m, &p) };
-                let (body, loc) = match loc.strip_prefix("text:") { Some(t) => (format!("{t} {p}"), String::new()), None => (String::new(), loc) };
-                let loc = if loc.is_empty() { loc } else { format!("Location: {loc}\r\n") };
-                if s.write_all(format!("HTTP/1.1 {code} X\r\n{loc}Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).is_err() { return }
-            }
-        });
-    });
-    (origin, log)
-}
 
 struct Quiet;
 impl Screen for Quiet {
-    fn line(&mut self, t: &str) { println!("{t}") }
+    fn line(&mut self, t: &str) {
+        println!("{t}")
+    }
     fn progress(&mut self, _: &str) {}
 }
 
@@ -126,15 +22,47 @@ fn temp(name: &str) -> PathBuf {
 }
 
 fn settings(folder: &str) -> Settings {
-    Settings { folder: folder.into(), start: String::new(), number: 1, methods: iisbuster::oracle::METHODS.map(String::from).to_vec(), special: false, depth: 0, guesses: 300, confirm: true,
-        check_only: false, pages: 0, learn: vec![], skip: vec![], ai: None, ai_yes: false }
+    Settings {
+        folder: folder.into(),
+        start: String::new(),
+        methods: iisbuster::oracle::METHODS.map(String::from).to_vec(),
+        special: false,
+        thorough: false,
+        depth: 0,
+        guesses: 300,
+        plain: 0,
+        confirm: true,
+        check_only: false,
+        pages: 0,
+        learn: vec![],
+        skip: vec![],
+        ai: None,
+        ai_yes: false,
+    }
 }
 
 fn go(origin: &str, set: &Settings, dir: &Path) -> (Outcome, u64) {
-    let mut c = Client::new(Options { origin: origin.into(), rate: 5000.0, timeout: 5, max_requests: 20000, headers: vec![], proxy: None,
-        insecure: false, user_agent: "test".into() }, &dir.join("requests.jsonl")).unwrap();
-    let out = scan::run(&mut c, 42, set, &Lists::load(None, &[]).unwrap(), &mut Quiet);
-    (out, c.sent)
+    go_with(0, origin, set, dir)
+}
+
+fn go_with(threads: usize, origin: &str, set: &Settings, dir: &Path) -> (Outcome, u64) {
+    let c = Client::new(
+        Options {
+            origin: origin.into(),
+            rate: 20000.0,
+            threads,
+            timeout: 5,
+            max_requests: 20000,
+            headers: vec![],
+            proxy: None,
+            insecure: false,
+            user_agent: "test".into(),
+        },
+        &dir.join("requests.jsonl"),
+    )
+    .unwrap();
+    let out = scan::run(&c, 42, set, &Lists::load(None, &[]).unwrap(), &mut Quiet);
+    (out, c.sent())
 }
 
 fn shorts(o: &Outcome, i: usize) -> Vec<String> {
@@ -143,21 +71,36 @@ fn shorts(o: &Outcome, i: usize) -> Vec<String> {
     v
 }
 fn full(o: &Outcome) -> Vec<String> {
-    let mut v: Vec<String> = o.folders.iter().flat_map(|f| f.groups.iter().flat_map(|g| g.full.iter().map(|n| n.name.to_lowercase()))).collect();
+    let mut v: Vec<String> =
+        o.folders.iter().flat_map(|f| f.groups.iter().flat_map(|g| g.full.iter().map(|n| n.name.to_lowercase()))).collect();
     v.sort();
     v
 }
 
 fn client_like() -> Site {
-    Site { entries: vec!["/reports/krvoreports/", "/reports/krvoreports/customerreports/", "/reports/krvoreports/customerreports/krvocustomerreports/",
-        "/reports/krvoreports/customerreports/krvocustomerreports.zip", "/reports/wsalpinecustomerreports/", "/reports/horizon/", "/reports/qx7zkkwplm/"], ..Default::default() }
+    Site {
+        entries: vec![
+            "/reports/krvoreports/",
+            "/reports/krvoreports/customerreports/",
+            "/reports/krvoreports/customerreports/krvocustomerreports/",
+            "/reports/krvoreports/customerreports/krvocustomerreports.zip",
+            "/reports/wsalpinecustomerreports/",
+            "/reports/horizon/",
+            "/reports/qx7zkkwplm/",
+        ],
+        ..Default::default()
+    }
 }
 
 #[test]
 fn finds_names_like_the_manual_work() {
     let (origin, log) = serve(client_like());
     let leak = temp("leak");
-    std::fs::write(leak.join("Web.config"), "<configuration>\n<add key=\"DataFolder\" value=\"AlpineCustomerReports\" />\n<add key=\"DbPassword\" value=\"WsAlpiSecret99\"/>").unwrap();
+    std::fs::write(
+        leak.join("Web.config"),
+        "<configuration>\n<add key=\"DataFolder\" value=\"AlpineCustomerReports\" />\n<add key=\"DbPassword\" value=\"WsAlpiSecret99\"/>",
+    )
+    .unwrap();
     let mut set = settings("/reports/");
     set.depth = 2;
     set.learn = vec![leak];
@@ -168,18 +111,46 @@ fn finds_names_like_the_manual_work() {
     let d = o.folders[0].groups.iter().find(|g| g.shorts[0].base == "WSALPI").unwrap();
     assert!(d.full[0].why.contains("Web.config:2"), "{}", d.full[0].why);
     let log = log.lock().unwrap();
-    assert!(log.iter().all(|(m, _)| ["OPTIONS", "GET", "HEAD"].contains(&m.as_str())));
+    assert!(log.iter().all(|(m, _)| ["OPTIONS", "GET", "HEAD", "TRACE", "DEBUG"].contains(&m.as_str())));
     assert!(log.iter().all(|(_, p)| !p.contains("WsAlpiSecret") && p.starts_with("/reports")), "secret or other folder requested");
 }
 
 #[test]
 fn reads_endings_numbers_and_hashes() {
-    let (origin, _) = serve(Site { entries: vec!["/a/Customer Report 1.txt", "/a/Customer Report 2.txt", "/a/Customer Report 3.txt", "/a/Customer Report 4.txt",
-        "/a/Customer Report 5.txt", "/a/index.html", "/a/scripts.css.min.js", "/a/longfolder/", "/a/longfolder.config", "/a/plain.asp", "/a/abc.html"], ..Default::default() });
+    let (origin, _) = serve(Site {
+        entries: vec![
+            "/a/Customer Report 1.txt",
+            "/a/Customer Report 2.txt",
+            "/a/Customer Report 3.txt",
+            "/a/Customer Report 4.txt",
+            "/a/Customer Report 5.txt",
+            "/a/index.html",
+            "/a/scripts.css.min.js",
+            "/a/longfolder/",
+            "/a/longfolder.config",
+            "/a/plain.asp",
+            "/a/abc.html",
+        ],
+        ..Default::default()
+    });
     let mut set = settings("/a/");
     set.confirm = false;
     let (o, _) = go(&origin, &set, &temp("ends"));
-    assert_eq!(shorts(&o, 0), ["ABC~1.HTM", "CUB87E~1.TXT", "CUSTOM~1.TXT", "CUSTOM~2.TXT", "CUSTOM~3.TXT", "CUSTOM~4.TXT", "INDEX~1.HTM", "LONGFO~1", "LONGFO~1.CON", "SCRIPT~1.JS"]);
+    assert_eq!(
+        shorts(&o, 0),
+        [
+            "ABC~1.HTM",
+            "CUB87E~1.TXT",
+            "CUSTOM~1.TXT",
+            "CUSTOM~2.TXT",
+            "CUSTOM~3.TXT",
+            "CUSTOM~4.TXT",
+            "INDEX~1.HTM",
+            "LONGFO~1",
+            "LONGFO~1.CON",
+            "SCRIPT~1.JS"
+        ]
+    );
 }
 
 #[test]
@@ -200,9 +171,16 @@ fn stops_at_once_when_the_server_goes_down_and_can_continue() {
     let (origin, log) = serve(site);
     let dir = temp("resume");
     let set = settings("/reports/");
-    let (o, sent) = go(&origin, &set, &dir);
+    let (o, sent) = go_with(1, &origin, &set, &dir);
     assert!(o.stopped.unwrap().contains("503"));
     assert_eq!((sent, log.lock().unwrap().len()), (121, 121), "no request may follow the first 503");
+
+    let mut site = client_like();
+    site.die_after = Some(120);
+    let (many, log) = serve(site);
+    let (o, _) = go(&many, &set, &temp("resume-many"));
+    assert!(o.stopped.unwrap().contains("503"));
+    assert!(log.lock().unwrap().len() <= 140, "only requests that were already on their way may follow");
 
     // A server on another port stands for the same server after it came back.
     let (origin, _) = serve(client_like());
@@ -235,10 +213,13 @@ fn filters_and_login_walls_give_no_false_names() {
     let (origin, _) = serve(Site { entries: vec!["/a/qx7zkkwplm/", "/a/customzzzqq/"], ..Default::default() });
     let (r, _) = go(&origin, &settings("/a/"), &temp("rejected"));
     assert!(r.folders[0].groups.iter().all(|g| g.possible.is_empty() && g.open()), "names the server rejected must not be shown");
-    let (origin, _) = serve(Site { login_wall: true, ..client_like() });
+    let (origin, _) = serve(Site { login_wall: true, no_exact: true, ..client_like() });
     let (o, _) = go(&origin, &settings("/reports/"), &temp("wall"));
     assert_eq!((shorts(&o, 0).len(), full(&o).len()), (3, 0));
     assert!(o.folders[0].groups.iter().any(|g| !g.possible.is_empty()), "names behind a login page stay possible");
+    let (origin, _) = serve(Site { login_wall: true, ..client_like() });
+    let (o, _) = go(&origin, &settings("/reports/"), &temp("wall-exact"));
+    assert_eq!(full(&o), ["krvoreports"], "the exact check also works behind a login page");
 }
 
 #[test]
@@ -255,10 +236,23 @@ fn other_servers_leak_through_get() {
 
 #[test]
 fn a_hash_name_explains_its_numbered_neighbours() {
-    let (origin, _) = serve(Site { entries: vec!["/a/Customer Report 1.txt", "/a/Customer Report 2.txt", "/a/Customer Report 3.txt",
-        "/a/Customer Report 4.txt", "/a/Customer Report 5.txt"], ..Default::default() });
+    let (origin, _) = serve(Site {
+        entries: vec![
+            "/a/Customer Report 1.txt",
+            "/a/Customer Report 2.txt",
+            "/a/Customer Report 3.txt",
+            "/a/Customer Report 4.txt",
+            "/a/Customer Report 5.txt",
+        ],
+        ..Default::default()
+    });
     let (o, _) = go(&origin, &settings("/a/"), &temp("hash"));
-    let names = |base: &str| { let mut v: Vec<_> = o.folders[0].groups.iter().find(|g| g.shorts[0].base == base).unwrap().full.iter().map(|f| f.name.clone()).collect(); v.sort(); v };
+    let names = |base: &str| {
+        let mut v: Vec<_> =
+            o.folders[0].groups.iter().find(|g| g.shorts[0].base == base).unwrap().full.iter().map(|f| f.name.clone()).collect();
+        v.sort();
+        v
+    };
     assert_eq!(names("CUB87E"), ["Customer Report 5.txt"]);
     assert_eq!(names("CUSTOM"), ["Customer Report 1.txt", "Customer Report 2.txt", "Customer Report 3.txt", "Customer Report 4.txt"]);
 }
@@ -288,8 +282,76 @@ fn report_has_steps_to_repeat() {
     let dir = temp("report");
     let (o, sent) = go(&origin, &settings("/reports/"), &dir);
     let url = format!("{origin}/reports/");
-    iisbuster::report::write(&dir, &iisbuster::report::About { url: &url, started: "a".into(), ended: "b".into(), requests: sent, replayed: 0 }, &o).unwrap();
+    iisbuster::report::write(
+        &dir,
+        &iisbuster::report::About { url: &url, started: "a".into(), ended: "b".into(), requests: sent, replayed: 0 },
+        &o,
+    )
+    .unwrap();
     let r = std::fs::read_to_string(dir.join("report.md")).unwrap();
-    assert!(r.contains(&format!("curl -g -s -o /dev/null -w '%{{http_code}}\\n' -X OPTIONS '{url}*~1*/a.aspx'")), "{r}");
-    assert!(r.contains("| `KRVORE~1` | `krvoreports` | 301 (made-up name: 404) |") && r.contains("Crafted by ROOT200X"));
+    assert!(r.contains(&format!("curl -g -s -o /dev/null -w '%{{http_code}}\\n' -X OPTIONS '{url}*~1*/~1.rem'")), "{r}");
+    assert!(r.contains("| `KRVORE~1` | `krvoreports/` | 404 (made-up name: 200) |") && r.contains("Crafted by ROOT200X"), "{r}");
+}
+
+#[test]
+fn hidden_files_and_protected_folders_are_found() {
+    let (origin, _) = serve(Site {
+        entries: vec![
+            "/a/bin/",
+            "/a/bin/Newtonsoft.Json.dll",
+            "/a/web.config.bak",
+            "/a/users.txt",
+            "/a/reports/",
+            "/a/reports/invoicelist.xlsx",
+        ],
+        protected: vec!["/a/bin/"],
+        ..Default::default()
+    });
+    let mut set = settings("/a/");
+    set.plain = 150;
+    set.depth = 1;
+    let (o, _) = go(&origin, &set, &temp("hidden"));
+    assert_eq!(o.stopped, None);
+    assert!(o.folders.iter().all(|f| f.exact));
+    let plain: Vec<_> = o.folders[0].plain.iter().map(|f| (f.name.as_str(), f.proof.is_folder)).collect();
+    assert!(
+        plain.contains(&("bin", true)) && plain.contains(&("users.txt", false)) && plain.contains(&("reports", true)) && plain.len() == 3,
+        "{plain:?}"
+    );
+    assert!(full(&o).contains(&"web.config.bak".to_string()) && full(&o).contains(&"invoicelist.xlsx".to_string()), "{:?}", full(&o));
+    let bin = o.folders.iter().find(|f| f.path == "/a/bin/").unwrap();
+    assert_eq!(
+        (bin.check.as_ref().unwrap().folder.as_str(), shorts(&o, o.folders.iter().position(|f| f.path == "/a/bin/").unwrap())),
+        ("/a/bin::$INDEX_ALLOCATION/", vec!["NEWTON~1.DLL".to_string()])
+    );
+}
+
+#[test]
+fn long_names_with_tilde_and_digit_are_read_completely() {
+    let (origin, _) = serve(Site { entries: vec!["/a/upload_kzq~31337final_v2.html", "/a/customerlist.aspx"], ..Default::default() });
+    let (o, _) = go(&origin, &settings("/a/"), &temp("long"));
+    assert_eq!(shorts(&o, 0), ["CUSTOM~1.ASP", "UPLOAD~1.HTM"]);
+    let g = o.folders[0].groups.iter().find(|g| g.shorts[0].base == "UPLOAD").unwrap();
+    assert_eq!((g.full[0].name.as_str(), g.full[0].level), ("upload_kzq~31337final_v2.html", "read"));
+}
+
+#[test]
+fn filtered_stars_and_options_are_no_obstacle() {
+    for (site, name) in [(Site { no_star: true, ..client_like() }, "nostar"), (Site { leak: Leak::Trace, ..client_like() }, "trace")] {
+        let (origin, _) = serve(site);
+        let (o, _) = go(&origin, &settings("/reports/"), &temp(name));
+        assert_eq!(shorts(&o, 0), ["KRVORE~1", "QX7ZKK~1", "WSALPI~1"], "{name}");
+        assert!(o.folders[0].exact, "{name}");
+    }
+}
+
+#[test]
+fn full_names_are_confirmed_without_the_exact_check_too() {
+    let mut site = client_like();
+    site.no_exact = true;
+    let (origin, _) = serve(site);
+    let (o, _) = go(&origin, &settings("/reports/"), &temp("noexact"));
+    assert!(!o.folders[0].exact);
+    let g = o.folders[0].groups.iter().find(|g| g.shorts[0].base == "KRVORE").unwrap();
+    assert_eq!((g.full[0].name.as_str(), g.full[0].proof.method.as_str(), g.full[0].proof.status), ("krvoreports", "HEAD", 301));
 }

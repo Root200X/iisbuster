@@ -1,6 +1,6 @@
 [package]
 name = "iisbuster"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.87"
 description = "Finds IIS short file names and works out the full names. Crafted by ROOT200X"

@@ -11,10 +11,17 @@ pub fn prompt(open: &[&Short], known: &[String], words: &Words) -> String {
     format!(
         "During an authorised security test of an IIS web server we read these Windows 8.3 short names:\n{}\n\n\
          Full names already known in the same place: {}\nWords seen on this site: {}\n\n\
-         Suggest the most likely full file or folder names for every short name, up to 40 each. \
-         The full name must start with the visible letters. Think of joined words, abbreviations and business terms.\n\
+         Suggest the most likely full file or folder names for every short name, up to 40 each.\n\
+         Rules: the full name starts with the letters before the ~ (spaces and extra dots are left out there). \
+         It is longer than 8 letters, or it has a space, a second dot or a longer ending. \
+         The 3 letters after the dot are the start of the real ending, so .ASP can be .aspx and .CON can be .config. \
+         Without a dot it is usually a folder. \
+         Think of joined words, abbreviations, business terms and the language of the words seen on the site.\n\
          Answer with one name per line and nothing else.",
-        open.iter().map(|s| s.text()).collect::<Vec<_>>().join("\n"), known.join(", "), words.join(", "))
+        open.iter().map(|s| s.text()).collect::<Vec<_>>().join("\n"),
+        known.join(", "),
+        words.join(", ")
+    )
 }
 
 /// Shows exactly what will be passed on and asks first, unless `yes` is set.
@@ -28,7 +35,15 @@ pub fn ask(command: &str, prompt: &str, yes: bool) -> Result<Vec<String>, String
             return Ok(vec![]);
         }
     }
-    let mut c = if cfg!(windows) { let mut c = Command::new("cmd"); c.arg("/C"); c } else { let mut c = Command::new("sh"); c.arg("-c"); c };
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.arg("/C");
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.arg("-c");
+        c
+    };
     let mut child = c.arg(command).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     if let Some(mut i) = child.stdin.take() {
         i.write_all(prompt.as_bytes()).map_err(|e| e.to_string())?;
@@ -41,7 +56,8 @@ pub fn ask(command: &str, prompt: &str, yes: bool) -> Result<Vec<String>, String
 }
 
 fn names(answer: &str) -> Vec<String> {
-    answer.lines()
+    answer
+        .lines()
         .map(|l| l.trim().trim_start_matches(['-', '*', '•', ' ']).trim_matches(['`', '"', '/', ' ']).to_string())
         .filter(|l| (2..=80).contains(&l.len()) && l.is_ascii() && !l.contains(['/', '\\', ':', '?', '<', '>', '|', '*']))
         .collect()

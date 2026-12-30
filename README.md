@@ -4,7 +4,11 @@ Finds IIS short file names (the `~1` names) and works out the full names.
 
 **Only test sites you are allowed to test.** Runs on Windows and Linux.
 
-Windows keeps a second, short name for long file names: `wsalpinecustomerreports` is also `WSALPI~1`. Many IIS servers answer differently when a short name exists. iisbuster reads these names letter by letter and then guesses the rest, using common names and words from the site itself.
+Windows keeps a second, short name for long file names: `wsalpinecustomerreports` is also `WSALPI~1`. Many IIS servers answer differently when a short name exists. iisbuster reads these names letter by letter, guesses the rest, and proves each full name with the server's own answer.
+
+- Finds hidden files too, such as `web.config.bak`, and looks inside `bin` and `App_Data`.
+- Proves names without opening the files, if the server supports the exact check (IIS 10 did in our tests).
+- Can prove full names even when short names are turned off.
 
 ## Install
 
@@ -46,55 +50,76 @@ iisbuster https://target/app/ --proxy http://127.0.0.1:8080 -k    # through Burp
 Example output:
 
 ```
-[+] VULNERABLE  OPTIONS .../a.aspx  name exists = 404, made-up name = 200
+[+] VULNERABLE  OPTIONS .../~1.rem  name exists = 404, made-up name = 200
 [+] WSALPI~1
-[+] WSALPI~1         -> wsalpinecustomerreports   CONFIRMED (301, made-up name 404)
+[+] WEBCON~1.BAK
+[+] Full names can be checked without opening the files: OPTIONS NAME::$DATA/~1.rem
+[+] bin/   CONFIRMED (404, made-up name 200)
+[+] WSALPI~1         -> wsalpinecustomerreports   CONFIRMED (404, made-up name 200)
       joined words: "ws" (prefix list) + "AlpineCustomerReports" (Web.config:2)
-[?] QX7ZKK~1         1 name(s) not resolved after 12 guesses
+[+] WEBCON~1.BAK     -> web.config.bak   CONFIRMED (404, made-up name 200)
+[?] QX7ZKK~1         1 name(s) not resolved after 18 guesses
 ```
+
+## Compared with other tools
+
+Five sites on our own IIS 10 test server, with the file names of five public ASP.NET projects. iisbuster was not tuned with these names. Every tool used its own word list and 20 requests at the same time. December 2026.
+
+| | short names | full names | false names | requests | time per site |
+|---|---|---|---|---|---|
+| iisbuster 0.2.0 | 106 of 106 | **64 of 106** | 0 | 26,717 | 16 to 68 s |
+| Shortscan 0.9.2 (best of 3 runs) | 106 of 106 | 24 of 106 | 0 | 12,480 | 1 to 3 s |
+| IIS-ShortName-Scanner 2023.4 | 106 of 106 | none, it does not guess them | 0 | 12,163 | 2 to 4 s |
+
+So: for short names alone, the other tools are faster. For full names, iisbuster finds more but needs about twice as many requests. iisbuster ran with `--rate 200` here. With the normal limit of 5 requests per second such a scan takes 10 to 40 minutes. Five sites are a small test, so your results will differ.
 
 ## How it guesses
 
-| Order | Source | Example |
-|---|---|---|
-| Known words | `names.txt` and `common.txt` (105,000 names from real projects and sites) | `CUSTOM~1` = `customerreports` |
-| Target words | pages, found names, `--learn` files | `Web.config` = `AlpineCustomerReports` |
-| Joined words | two words, or unknown letters and a word (`joins_pages.txt`, `joins_folders.txt`, `prefixes.txt`) | `krvo` + `reports` |
-| Numbers | the same name with other numbers or years | `Report 5.txt` = `Report 2.txt` |
-| Variations | `endings.txt` | `reports_old` |
-| File endings | `extensions.txt` | `.ASP` = `.aspx` or `.asp` |
-| AI, off by default | a program you choose with `--ai` | `--ai "ollama run llama3.2"` |
+| Source | Example |
+|---|---|
+| Known names: 105,000 from public projects and sites | `CUSTOM~1` = `customerreports` |
+| Word model: learned from these names which words follow each other | `STAFFD~1.ASP` = `staff` + `details` |
+| Words of the site: pages, found names, visible letters, `--learn` files | `doctorhomepage` found, so also `patienthomepage` |
+| Numbers and additions | `Report 5.txt` = `Report 2.txt`, `reports_old` |
+| Names without a `~1` name, from `plain.txt` | `bin`, `users.txt` |
+| AI, off by default: a program you choose with `--ai` | `--ai "ollama run llama3.2"` |
 
 - Every guess must follow the exact Windows rule for short names, including the hash form (`CUB87E~1`). Others are dropped without a request.
 - `CONFIRMED` means: the name got a different answer than made-up names, twice, and the same word with extra letters did not.
-- Hash names are solved on your computer: only names with the right hash are sent.
-- IIS answers 404 for some file types even when they exist (`.config`, `.bak`, `.cs`, `.mdb`). For these the tool tries only 20 guesses and shows them as possible names. A name the server rejected is never shown.
+- If a server does not support the exact check, HEAD requests are compared instead. Then hidden file types cannot be proven and are only shown as possible names.
 - A short name shows only the first 6 letters. Some full names stay unknown.
 - To use your own lists, copy the `words` folder from this repository, change the files and give it with `--words DIR`.
 
 ### What to expect
 
-Measured on 687 names from real projects and sites, with no clue from the site (`cargo run --release --example benchmark`):
+687 names from public projects and sites, with no clue from the site (`cargo run --release --example benchmark`):
 
-| | first guess | first 20 | first 100 | first 300 |
+| | first guess | first 20 | first 100 | all 500 |
 |---|---|---|---|---|
-| name is in the lists | 53% | 93% | 99% | 100% |
-| name is not in the lists | 6% | 21% | 26% | 30% |
+| name is in the lists | 43% | 82% | 91% | 100% |
+| name was never seen | 13% | 28% | 35% | 42% |
 
-Words from the site can help a lot with the second line, so use `--learn` and `--wordlist` when you can. `--guesses 100` is much faster and loses little.
+Words from the site help a lot with the second line, so use `--learn` and `--wordlist` when you can.
 
 ## Which servers
 
-Any IIS site with 8.3 names on its drive, with or without ASP.NET. Tested on IIS 10 (Windows Server 2016) with plain folders, ASP.NET 2.0 and 4, http and https. Older IIS versions should work through the GET check, but were not tested. A server can be safe because short names are turned off; then the tool says so.
+Tested on IIS 10 (Windows Server 2016) with plain folders, ASP.NET 2.0 and 4, http and https. Other versions have not been tested yet, and [reports are welcome](CONTRIBUTING.md). It scans one site at a time.
 
-If the check finds nothing, try `--method TRACE` or `--method DEBUG`. It scans one site at a time.
+If the check finds nothing, a filter may be in the way: try `--thorough`.
+
+**How to protect a server:** block the character `~` in web addresses with a request filtering rule. In our tests this stopped both checks. Turning off short names alone did not stop the check for full names.
+
+```xml
+<requestFiltering><denyUrlSequences><add sequence="~" /></denyUrlSequences></requestFiltering>
+```
 
 ## Safety
 
-- Sends only OPTIONS, GET and HEAD, unless you choose TRACE or DEBUG. 2 requests per second, 5000 at most, unless you change it.
+- Sends only OPTIONS, DEBUG, TRACE, GET and HEAD. POST only if you choose it, and never PUT, PATCH or DELETE.
+- 5 requests per second and 20,000 at most, unless you change it with `--rate` and `--max-requests`.
 - Stops at the first 429, 502, 503 or 504, after three failed tries, or when the server starts to answer differently. If only one application behind a found name is down, it is noted and left alone.
-- Stays on the given host and below the given folder. Does not follow redirects and does not download the files it finds.
-- HEAD on an existing `.aspx` page can still run that page. Use `--no-confirm` to only list likely names.
+- Stays on the given host and in the given folder. Does not follow redirects and does not download the files it finds.
+- The exact check does not run pages. Without it, HEAD on an existing `.aspx` page can run that page. Use `--no-confirm` to only list likely names.
 - Values that look like passwords, keys or user names in `--learn` files are not used. Unusual formats can slip through, so look at the files first.
 - `--ai` shows the full text and asks before it is passed on. It can contain names from your client's site.
 
@@ -117,10 +142,14 @@ cargo test
 sh build.sh      # puts the program in dist (on Windows run it in Git Bash)
 ```
 
+## Contribute
+
+New names, results from other IIS versions and code are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence
 
 Copyright 2026 ROOT200X. Apache License 2.0, see `LICENSE`.
 
-The general name lists come from Shortscan by Bitquark (MIT licence), see `words/THIRD-PARTY.txt`.
+The general name lists come from [Shortscan](https://github.com/bitquark/shortscan) by Bitquark (MIT licence) and the English words from SCOWL, see `words/THIRD-PARTY.txt`. Several request forms come from the [research of Soroush Dalili](https://soroush.me/blog/thirteen-years-on-advancing-the-understanding-of-iis-short-file-name-sfn-disclosure), the author of [IIS-ShortName-Scanner](https://github.com/irsdl/IIS-ShortName-Scanner).
 
 Crafted by ROOT200X

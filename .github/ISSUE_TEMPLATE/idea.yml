@@ -1,0 +1,14 @@
+name: Idea or new technique
+description: A new way to find or confirm names, a word list, a new option
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should the tool do?
+    validations: { required: true }
+  - type: textarea
+    id: proof
+    attributes:
+      label: How do you know that it works?
+      description: A link, or the answers of a test server for an existing and a made-up name.

@@ -45,10 +45,13 @@ pub fn ask(command: &str, prompt: &str, yes: bool) -> Result<Vec<String>, String
         c
     };
     let mut child = c.arg(command).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
-    if let Some(mut i) = child.stdin.take() {
-        i.write_all(prompt.as_bytes()).map_err(|e| e.to_string())?;
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let input = child.stdin.take();
+    let out = std::thread::scope(|s| {
+        // A program may answer without reading everything. Then the pipe closes early, which is no error.
+        s.spawn(move || input.map(|mut i| i.write_all(prompt.as_bytes())));
+        child.wait_with_output()
+    })
+    .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(format!("the command ended with {}", out.status));
     }
@@ -68,5 +71,10 @@ mod tests {
     #[test]
     fn cleans_the_answer() {
         assert_eq!(super::names("- `ordersarchive`\n\n../etc\nmy file.txt\n"), ["ordersarchive", "my file.txt"]);
+    }
+    /// The text is larger than any pipe buffer, so writing it always ends in a closed pipe.
+    #[test]
+    fn a_program_may_answer_without_reading_the_text() {
+        assert_eq!(super::ask("echo ordersarchive", &"x".repeat(4 << 20), true), Ok(vec!["ordersarchive".to_string()]));
     }
 }

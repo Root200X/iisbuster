@@ -6,6 +6,33 @@ Finds IIS short file names (the `~1` names) and works out the full names.
 
 Windows keeps a second, short name for long file names: `wsalpinecustomerreports` is also `WSALPI~1`. Many IIS servers answer differently when a short name exists. iisbuster reads these names letter by letter and then guesses the rest, using common names and words from the site itself.
 
+## Install
+
+You need Rust 1.87 or newer. Get it from <https://rustup.rs>.
+
+**Windows:** when the Rust installer asks for the Visual Studio C++ Build Tools, accept them. Then, in PowerShell or cmd:
+
+```
+cargo install --locked --git https://github.com/Root200X/iisbuster
+```
+
+**Linux** (Debian or Ubuntu package names):
+
+```bash
+sudo apt install build-essential pkg-config libssl-dev
+cargo install --locked --git https://github.com/Root200X/iisbuster
+```
+
+Check it:
+
+```
+iisbuster --version
+```
+
+If the command is not found, open a new terminal. The program is in `.cargo/bin` in your home folder (Windows: `%USERPROFILE%\.cargo\bin`), and that folder must be in your PATH. The word lists are inside the program, so nothing else is needed.
+
+To update, run the install command again. To remove it: `cargo uninstall iisbuster`
+
 ## Start
 
 ```bash
@@ -43,7 +70,7 @@ Example output:
 - Hash names are solved on your computer: only names with the right hash are sent.
 - IIS answers 404 for some file types even when they exist (`.config`, `.bak`, `.cs`, `.mdb`). For these the tool tries only 20 guesses and shows them as possible names. A name the server rejected is never shown.
 - A short name shows only the first 6 letters. Some full names stay unknown.
-- To use your own lists, copy the `words` folder, change the files and give it with `--words DIR`.
+- To use your own lists, copy the `words` folder from this repository, change the files and give it with `--words DIR`.
 
 ### What to expect
 
@@ -81,11 +108,13 @@ Each scan gets its own folder in `iisbuster-results`:
 
 Continue a stopped scan with the same options and `--resume FOLDER`. Exit codes: 0 finished, 2 stopped early, 1 wrong input.
 
-## Build
+## Build from the source
 
 ```bash
-sh build.sh                 # result in dist; Linux needs: apt install libssl-dev pkg-config
+git clone https://github.com/Root200X/iisbuster
+cd iisbuster
 cargo test
+sh build.sh      # puts the program in dist (on Windows run it in Git Bash)
 ```
 
 ## Licence

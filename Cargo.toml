@@ -1,0 +1,20 @@
+[package]
+name = "iisbuster"
+version = "0.1.0"
+edition = "2021"
+description = "Finds IIS short file names and works out the full names. Crafted by ROOT200X"
+authors = ["ROOT200X"]
+publish = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+chrono = "0.4"
+native-tls = "0.2"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[profile.release]
+strip = true
+lto = "thin"

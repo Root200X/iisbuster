@@ -1,0 +1,63 @@
+# Visible letters, then the possible full endings, most likely first.
+ASP aspx asp
+ASM asmx
+ASH ashx
+ASC ascx asc
+ASA asax asa
+CON config
+HTM html htm
+SHT shtml
+CSH cshtml
+VBH vbhtml
+MAS master
+XLS xlsx xls xlsm
+DOC docx doc
+PPT pptx ppt
+JSO json
+JS js
+CSS css
+CS cs
+CSP csproj
+VBP vbproj
+BAK bak bak2 bak1
+OLD old
+ORI orig original
+TXT txt
+LOG log
+ZIP zip
+RAR rar
+7Z 7z
+SQL sql sqlproj
+MDB mdb
+ACC accdb
+RES resx resources
+SIT sitemap
+SKI skin
+SVC svc
+COM compiled com
+DEL delete
+EXC exclude
+PDB pdb
+DLL dll
+RDL rdl rdlc
+RPT rpt
+PHP php
+JPE jpeg
+PNG png
+JPG jpg
+GIF gif
+PUB pubxml publish
+SET settings
+CAC cache
+XML xml
+XSD xsd
+CSV csv
+PDF pdf
+PFX pfx
+CER cer
+WOF woff woff2
+MAP map
+TS ts
+MD md
+YML yml
+YAM yaml

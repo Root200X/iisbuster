@@ -24,4 +24,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" --title "$TAG" --generate-notes 2>/dev/null || true
-          gh release upload "$TAG" dist/* --clobber
+          gh release upload "$TAG" dist/* LICENSE words/THIRD-PARTY.txt words/SCOWL-COPYRIGHT.txt --clobber

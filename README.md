@@ -12,6 +12,26 @@ Windows keeps a second, short name for long file names: `wsalpinecustomerreports
 
 ## Install
 
+### Download
+
+Ready-made programs are on the [release page](https://github.com/Root200X/iisbuster/releases/latest). Nothing else needs to be installed.
+
+**Windows:** download `iisbuster.exe` and start it in PowerShell or cmd. The program is not signed, so Windows may show a warning.
+
+```
+.\iisbuster.exe --version
+```
+
+**Linux** (64-bit Intel or AMD, Ubuntu 22.04 or newer or a similar system with OpenSSL 3):
+
+```bash
+curl -LO https://github.com/Root200X/iisbuster/releases/latest/download/iisbuster-linux
+chmod +x iisbuster-linux
+./iisbuster-linux --version
+```
+
+### Or build it with Rust
+
 You need Rust 1.87 or newer. Get it from <https://rustup.rs>.
 
 **Windows:** when the Rust installer asks for the Visual Studio C++ Build Tools, accept them. Then, in PowerShell or cmd:
